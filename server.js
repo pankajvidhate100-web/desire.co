@@ -282,13 +282,37 @@ const DATA_DIR    = path.join(__dirname, 'data');
 const INV_FILE    = path.join(DATA_DIR, 'inventory.json');
 const ORDERS_FILE = path.join(DATA_DIR, 'orders.json');
 
-if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR);
+let canWriteFiles = true;
+const memoryStore = {};
+
+try {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR);
+    // Ensure the process can write to the data folder
+    fs.accessSync(DATA_DIR, fs.constants.W_OK);
+} catch (err) {
+    canWriteFiles = false;
+    console.warn('⚠  Read-only file system detected. Using in-memory order persistence for this run.');
+}
 
 function readJson(file, def) {
+    if (canWriteFiles) {
+        try { return JSON.parse(fs.readFileSync(file)); } catch { return def; }
+    }
+    if (memoryStore[file] !== undefined) return memoryStore[file];
     try { return JSON.parse(fs.readFileSync(file)); } catch { return def; }
 }
 function writeJson(file, data) {
-    fs.writeFileSync(file, JSON.stringify(data, null, 2));
+    if (!canWriteFiles) {
+        memoryStore[file] = data;
+        return;
+    }
+    try {
+        fs.writeFileSync(file, JSON.stringify(data, null, 2));
+    } catch (err) {
+        console.warn('⚠  Could not write to file, switching to in-memory persistence:', err.message);
+        canWriteFiles = false;
+        memoryStore[file] = data;
+    }
 }
 
 const defaultInventory = {
@@ -296,8 +320,12 @@ const defaultInventory = {
     oreo   : { name: 'Oreo Crunch',   price: 119, stock: 10 },
     dark   : { name: 'Dark Delight',  price: 129, stock: 10 },
 };
-if (!fs.existsSync(INV_FILE))    writeJson(INV_FILE, defaultInventory);
-if (!fs.existsSync(ORDERS_FILE)) writeJson(ORDERS_FILE, []);
+
+let activeInventory = readJson(INV_FILE, defaultInventory);
+let activeOrders = readJson(ORDERS_FILE, []);
+
+if (canWriteFiles && !fs.existsSync(INV_FILE))    writeJson(INV_FILE, defaultInventory);
+if (canWriteFiles && !fs.existsSync(ORDERS_FILE)) writeJson(ORDERS_FILE, []);
 
 const app = express();
 app.use(cors());
